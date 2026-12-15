@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Around the corner</title>
+<style>
+  body { font: 15px/1.45 -apple-system, "Segoe UI", sans-serif; margin: 0; background: #070b11; color: #e6edf5; }
+  main { max-width: 1320px; margin: 0 auto; padding: 22px 16px 48px; }
+  h1 { font-size: 23px; margin: 0 0 4px; }
+  h3 { font-size: 18px; margin: 34px 0 4px; }
+  p.sub { margin: 0 0 14px; color: #8b9bb0; max-width: 900px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .wide { grid-template-columns: minmax(0, 2.6fr) minmax(0, 1fr); }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  canvas { width: 100%; display: block; border: 1px solid #1f2b3a; border-radius: 8px; }
+  #scene, #view { cursor: grab; touch-action: none; }
+  .stage { position: relative; }
+  .hud { position: absolute; left: 12px; top: 12px; font-size: 13px; pointer-events: none; background: rgba(7,11,17,.72); border: 1px solid #1f2b3a; border-radius: 6px; padding: 7px 11px; }
+  .hud div { margin: 3px 0; }
+  .hud i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; }
+  .hud b { font-weight: 600; margin-left: 8px; }
+  .box { background: #0e151e; border: 1px solid #1f2b3a; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  .box h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8b9bb0; margin: 0 0 8px; font-weight: 600; }
+  .box canvas { border: 0; }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .nums b { display: block; font-size: 24px; font-weight: 600; }
+  .nums span, small, label { color: #8b9bb0; font-size: 13px; }
+  .ctl { display: grid; grid-template-columns: 150px 1fr 64px; gap: 8px; align-items: center; margin: 6px 0; }
+  input[type=range] { width: 100%; accent-color: #38bdf8; }
+  button { font: inherit; color: #e6edf5; padding: 7px 13px; border: 1px solid #2b3a4d; background: #0e151e; border-radius: 6px; cursor: pointer; }
+  button.on { background: #38bdf8; color: #06202e; border-color: #38bdf8; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .row input[type=range] { flex: 1; min-width: 180px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>How much can a $50 LiDAR know about what is around the corner?</h1>
+  <p class="sub">A sensor looks at a wall. A person walks behind a partition, out of its sight. Light that bounces wall, person, wall comes back a few nanoseconds late, and three trackers turn it into a position. Drag to turn the room, scroll to zoom.</p>
+  <div class="cols wide">
+    <div>
+      <div class="stage">
+        <canvas id="scene" width="1800" height="1000"></canvas>
+        <div class="hud" id="hud"></div>
+      </div>
+      <div class="row">
+        <button id="go" class="on">Pause</button>
+        <input id="at" type="range" min="0" max="474" value="0">
+        <small id="clock"></small>
+      </div>
+      <div class="row">
+        <button id="real" class="on">Their frames</button>
+        <button id="sim">Simulated frames, truth known</button>
+        <button id="slow">Slow</button>
+        <button id="above">From above</button>
+        <label><input type="checkbox" id="paths" checked> light paths</label>
+        <label><input type="checkbox" id="show_theirs" checked> their dot product</label>
+        <label><input type="checkbox" id="show_likelihood" checked> model likelihood</label>
+        <label><input type="checkbox" id="show_learned"> learned score</label>
+      </div>
+    </div>
+    <div>
+      <div class="box">
+        <h2>This frame, zone by zone</h2>
+        <canvas id="seen" width="760" height="560"></canvas>
+        <small>Bars are counts in 250 ps bins. The line is what the model expects for a person at the blue tracker's position. Dark zones are dead in the released capture.</small>
+      </div>
+      <div class="box">
+        <h2>Best possible from this frame alone</h2>
+        <div class="nums">
+          <div><b id="rx">0</b><span>cm along the wall</span></div>
+          <div><b id="ry">0</b><span>cm in height</span></div>
+          <div><b id="rz">0</b><span>cm in depth</span></div>
+        </div>
+        <small>The red ellipsoid in the room is this bound at 95%.</small>
+      </div>
+    </div>
+  </div>
+
+  <h3>Move the person yourself</h3>
+  <p class="sub">The same hidden space from above. Drag the dot. The red ellipse is the best any algorithm could do from one frame, and the small dots are a fit run on fresh simulated frames.</p>
+  <div class="cols">
+    <div>
+      <canvas id="view" width="1500" height="1230"></canvas>
+      <div class="row">
+        <button id="again">New frames</button>
+      </div>
+    </div>
+    <div>
+      <div class="box">
+        <h2>Best possible error from one frame</h2>
+        <div class="nums">
+          <div><b id="bx">0</b><span>cm along the wall</span></div>
+          <div><b id="by">0</b><span>cm in height</span></div>
+          <div><b id="bz">0</b><span>cm in depth</span></div>
+        </div>
+      </div>
+      <div class="box">
+        <h2>What the 16 zones see</h2>
+        <canvas id="zones" width="760" height="560"></canvas>
+        <small>Bars are one simulated frame, the line is the model.</small>
+      </div>
+      <div class="box">
+        <h2>What would help</h2>
+        <div class="ctl"><label>signal</label><input id="gain" type="range" min="-2" max="4" step="0.5" value="0"><span id="gainv"></span></div>
+        <div class="ctl"><label>width of the return</label><input id="fwhm" type="range" min="2" max="14" step="0.1"><span id="fwhmv"></span></div>
+        <div class="ctl"><label>wall patch</label><input id="scale" type="range" min="0.4" max="2.5" step="0.1" value="1"><span id="scalev"></span></div>
+        <div class="ctl"><label>frames averaged</label><input id="frames" type="range" min="1" max="30" step="1" value="1"><span id="framesv"></span></div>
+        <small>Defaults are fitted to the frames released with the Camera Culture paper.</small>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const sc = el("scene"), g = sc.getContext("2d");
+const TINT = { theirs: "245,158,11", likelihood: "56,189,248", learned: "232,121,249" };
+const NAME = { theirs: "their dot product", likelihood: "model likelihood", learned: "learned score" };
+const BASE = -0.62, TOP = 0.78, HOME = { az: -0.5, el: 0.4, dist: 2.75 };
+const cam = { ...HOME, at: [-0.8, 0.0, 0.6] };
+let sets = {}, kind = "real", now = 0, going = true, pace = 1, eye = null, carry = 0, before = 0, turning = null, setup = null;
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mix = (a, b, t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+const inner = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = a => { const n = Math.hypot(...a); return a.map(v => v / n); };
+
+function aim() {
+  const c = Math.cos(cam.el), pos = [cam.at[0] + cam.dist * c * Math.sin(cam.az), cam.at[1] + cam.dist * Math.sin(cam.el), cam.at[2] + cam.dist * c * Math.cos(cam.az)];
+  const f = unit(sub(cam.at, pos)), r = unit(cross(f, [0, 1, 0]));
+  eye = { pos, f, r, u: cross(r, f) };
+}
+
+function flat(p) {
+  const d = sub(p, eye.pos), z = inner(d, eye.f);
+  if (z < 0.1) return null;
+  return [sc.width / 2 + 1650 / z * inner(d, eye.r), sc.height / 2 - 1650 / z * inner(d, eye.u), z];
+}
+
+function line(pts, style, width) {
+  g.beginPath();
+  let open = false;
+  for (const p of pts) {
+    const q = flat(p);
+    if (!q) { open = false; continue; }
+    open ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+    open = true;
+  }
+  g.strokeStyle = style; g.lineWidth = width; g.stroke();
+}
+
+function face(pts, fill, edge) {
+  const q = pts.map(flat);
+  if (q.some(v => !v)) return;
+  g.beginPath(); q.forEach((v, i) => i ? g.lineTo(v[0], v[1]) : g.moveTo(v[0], v[1])); g.closePath();
+  g.fillStyle = fill; g.fill();
+  if (edge) { g.strokeStyle = edge; g.lineWidth = 1.5; g.stroke(); }
+}
+
+function glow(p, size, tint, alpha) {
+  const q = flat(p);
+  if (!q) return;
+  const r = size * 1650 / q[2], shade = g.createRadialGradient(q[0], q[1], 0, q[0], q[1], r);
+  shade.addColorStop(0, `rgba(${tint},${alpha})`); shade.addColorStop(1, `rgba(${tint},0)`);
+  g.fillStyle = shade; g.fillRect(q[0] - r, q[1] - r, 2 * r, 2 * r);
+}
+
+function word(p, text, tint) {
+  const q = flat(p);
+  if (!q) return;
+  g.font = "22px sans-serif"; g.fillStyle = tint || "rgba(200,212,226,.8)"; g.textAlign = "center"; g.fillText(text, q[0], q[1]);
+}
+
+function ready(d) {
+  d.at = {};
+  for (const k in d.cloud) d.at[k] = d.cloud[k].map(c => {
+    const m = [0, 0, 0];
+    for (let i = 0; i < c.length; i++) m[i % 3] += c[i];
+    return m.map(v => v / (c.length / 3) / 1000);
+  });
+  d.ref = d.truth || d.at.theirs;
+  d.off = {};
+  for (const k in d.at) d.off[k] = d.at[k].map((p, i) => 100 * Math.hypot(...sub(p, d.ref[i])));
+  d.avg = {};
+  for (const k in d.off) d.avg[k] = d.off[k].slice(30).reduce((a, b) => a + b, 0) / (d.off[k].length - 30);
+  return d;
+}
+
+async function load(name) {
+  if (!sets[name]) sets[name] = ready(await (await fetch("/replay/" + name)).json());
+  kind = name;
+  el("real").classList.toggle("on", name === "real"); el("sim").classList.toggle("on", name === "sim");
+  el("at").max = sets[name].hist.length - 1;
+}
+
+function paint(t) {
+  const d = sets[kind];
+  if (!d) { requestAnimationFrame(paint); return; }
+  if (going) { carry += (t - before) * 0.03 * pace; while (carry >= 1) { now = (now + 1) % d.hist.length; carry -= 1; } el("at").value = now; }
+  before = t;
+  aim();
+  g.globalCompositeOperation = "source-over";
+  g.fillStyle = "#070b11"; g.fillRect(0, 0, sc.width, sc.height);
+  for (let x = -2; x <= 0.76; x += 0.25) line([[x, BASE, 0], [x, BASE, 2]], "rgba(120,140,170,.15)", 1);
+  for (let z = 0; z <= 2.01; z += 0.25) line([[-2, BASE, z], [0.75, BASE, z]], "rgba(120,140,170,.15)", 1);
+  face([[-2, BASE, 0], [0.75, BASE, 0], [0.75, TOP, 0], [-2, TOP, 0]], "rgba(148,163,184,.09)", "rgba(148,163,184,.45)");
+  const o = d.occluder;
+  face([[o.x, BASE, o.z[0]], [o.x, BASE, o.z[1]], [o.x, TOP, o.z[1]], [o.x, TOP, o.z[0]]], "rgba(148,163,184,.17)", "rgba(148,163,184,.5)");
+  const level = d.hist[now].map(h => h.reduce((a, b) => a + b, 0)), most = Math.max(...level, 1);
+  d.wall.forEach((p, j) => face([[-0.08, -0.07], [0.08, -0.07], [0.08, 0.07], [-0.08, 0.07]].map(c => [p[0] + c[0], p[1] + c[1], 0]),
+    d.live[j] ? `rgba(251,191,36,${0.12 + 0.8 * level[j] / most})` : "rgba(15,23,42,.9)", "rgba(251,191,36,.3)"));
+  const shown = Object.keys(NAME).filter(k => el("show_" + k).checked), lead = d.at[shown.includes("likelihood") ? "likelihood" : shown[0] || "theirs"][now];
+  g.globalCompositeOperation = "lighter";
+  if (el("paths").checked) d.wall.forEach((p, j) => {
+    if (!d.live[j]) return;
+    const a = 0.08 + 0.5 * level[j] / most, legs = [[d.sensor, p], [p, lead], [lead, p], [p, d.sensor]], u = (t / 420 + j * 0.37) % 4, leg = legs[Math.floor(u)];
+    line([d.sensor, p], `rgba(248,113,113,${0.5 * a})`, 1.5);
+    line([p, lead], `rgba(253,224,71,${a})`, 2);
+    glow(mix(leg[0], leg[1], u % 1), 0.035, u < 1 ? "248,113,113" : "253,224,71", 0.9);
+  });
+  shown.forEach(k => {
+    const c = d.cloud[k][now];
+    g.fillStyle = `rgba(${TINT[k]},.55)`;
+    for (let i = 0; i < c.length; i += 3) { const q = flat([c[i] / 1000, c[i + 1] / 1000, c[i + 2] / 1000]); if (q) g.fillRect(q[0] - 2, q[1] - 2, 4, 4); }
+    line(d.at[k].slice(Math.max(0, now - 45), now + 1), `rgba(${TINT[k]},.9)`, 3);
+    glow(d.at[k][now], 0.05, TINT[k], 0.8);
+  });
+  if (d.truth) { line(d.truth.slice(Math.max(0, now - 45), now + 1), "rgba(255,255,255,.9)", 2.5); glow(d.truth[now], 0.07, "255,255,255", 1); }
+  glow(d.sensor, 0.07, "248,113,113", 1);
+  g.globalCompositeOperation = "source-over";
+  d.bound[now].forEach((a, i) => {
+    const b = d.bound[now][(i + 1) % 3], ring = [];
+    for (let s = 0; s <= 48; s++) { const w = s / 48 * 2 * Math.PI; ring.push(lead.map((v, n) => v + (Math.cos(w) * a[n] + Math.sin(w) * b[n]) / 1000)); }
+    line(ring, "rgba(251,113,133,.85)", 2);
+  });
+  shown.concat(d.truth ? ["truth"] : []).forEach(k => { const p = k === "truth" ? d.truth[now] : d.at[k][now]; line([p, [p[0], BASE, p[2]]], "rgba(200,212,226,.25)", 1); });
+  word([-1.75, BASE + 0.07, 0], "relay wall"); word([o.x, TOP + 0.06, (o.z[0] + o.z[1]) / 2], "partition"); word([d.sensor[0], d.sensor[1] + 0.12, d.sensor[2]], "sensor");
+  for (let x = -2; x <= 0.51; x += 0.5) word([x, BASE - 0.02, 2.1], x.toFixed(1) + " m", "rgba(139,155,176,.8)");
+  for (let z = 0.5; z <= 2.01; z += 0.5) word([0.9, BASE - 0.02, z], z.toFixed(1), "rgba(139,155,176,.8)");
+  const head = d.truth ? "distance from the truth" : "distance from their tracker";
+  el("hud").innerHTML = shown.map(k => `<div><i style="background:rgb(${TINT[k]})"></i>${NAME[k]}` +
+    (d.truth || k !== "theirs" ? `<b>${d.off[k][now].toFixed(1)} cm</b> now, ${d.avg[k].toFixed(1)} cm on average` : "") + "</div>").join("") +
+    (d.truth ? '<div><i style="background:#fff"></i>true position</div>' : "") + `<div style="color:#8b9bb0">${head}</div>`;
+  el("clock").textContent = `frame ${now + 1} of ${d.hist.length}, ${(now / 30).toFixed(1)} s`;
+  const sd = [0, 1, 2].map(n => Math.sqrt(d.bound[now].reduce((a, v) => a + v[n] * v[n], 0) / 7.815) / 10);
+  ["rx", "ry", "rz"].forEach((id, n) => el(id).textContent = sd[n] > 99 ? ">99" : sd[n].toFixed(1));
+  zones(el("seen"), { hist: d.hist[now], mean: d.mean[now] }, d.live, 0);
+  requestAnimationFrame(paint);
+}
+
+sc.addEventListener("pointerdown", ev => { turning = [ev.clientX, ev.clientY]; sc.setPointerCapture(ev.pointerId); });
+sc.addEventListener("pointermove", ev => {
+  if (!turning) return;
+  cam.az -= (ev.clientX - turning[0]) * 0.006; cam.el = Math.min(1.5, Math.max(0.05, cam.el + (ev.clientY - turning[1]) * 0.006));
+  turning = [ev.clientX, ev.clientY];
+});
+sc.addEventListener("pointerup", () => turning = null);
+sc.addEventListener("wheel", ev => { ev.preventDefault(); cam.dist = Math.min(7, Math.max(1.2, cam.dist * (1 + ev.deltaY * 0.001))); }, { passive: false });
+el("go").onclick = () => { going = !going; el("go").textContent = going ? "Pause" : "Play"; el("go").classList.toggle("on", going); };
+el("at").oninput = () => { now = +el("at").value; };
+el("real").onclick = () => load("real");
+el("sim").onclick = () => load("sim");
+el("slow").onclick = () => { pace = pace === 1 ? 0.2 : 1; el("slow").classList.toggle("on", pace !== 1); };
+el("above").onclick = () => { const up = cam.el < 1.4; Object.assign(cam, up ? { az: 0, el: 1.5, dist: 3.2 } : HOME); el("above").classList.toggle("on", up); };
+
+const view = el("view"), ctx = view.getContext("2d");
+const X0 = -2.0, X1 = 0.8, Z1 = 2.0, PAD = 80, W = view.width - PAD - 30, H = view.height - PAD - 120;
+const px = x => PAD + (x - X0) / (X1 - X0) * W, pz = z => PAD + H - z / Z1 * H, k = W / (X1 - X0);
+const STOPS = [[253, 231, 37], [94, 201, 98], [33, 145, 140], [59, 82, 139], [68, 1, 84]];
+let heat = null, wallX = [], target = { x: -0.65, z: 1.0 }, shown = null, seed = 1, busy = false, pending = null, drag = false;
+
+function color(cm) {
+  const t = Math.min(1, Math.max(0, Math.log10(cm) / 2)) * (STOPS.length - 1), i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i;
+  return STOPS[i].map((c, j) => Math.round(c + f * (STOPS[i + 1][j] - c)));
+}
+
+function settings() {
+  return { gain: 2 ** +el("gain").value, fwhm: +el("fwhm").value, scale: +el("scale").value, frames: +el("frames").value };
+}
+
+function labels() {
+  const s = settings();
+  el("gainv").textContent = "x" + (s.gain >= 1 ? s.gain.toFixed(s.gain % 1 ? 1 : 0) : s.gain.toFixed(2));
+  el("fwhmv").textContent = s.fwhm.toFixed(1) + " bins";
+  el("scalev").textContent = "x" + s.scale.toFixed(1);
+  el("framesv").textContent = s.frames;
+}
+
+async function post(path, body) {
+  return (await fetch(path, { method: "POST", body: JSON.stringify(body) })).json();
+}
+
+async function loadMap() {
+  const m = await post("/map", settings()), off = document.createElement("canvas");
+  off.width = m.cm[0].length; off.height = m.cm.length;
+  const img = off.getContext("2d").createImageData(off.width, off.height);
+  m.cm.forEach((row, r) => row.forEach((v, c) => { const o = 4 * ((off.height - 1 - r) * off.width + c); img.data.set([...color(v), 255], o); }));
+  off.getContext("2d").putImageData(img, 0, 0);
+  heat = { img: off, x: m.x, z: m.z }; wallX = m.wall;
+}
+
+async function refresh(shots) {
+  if (busy) { pending = shots; return; }
+  busy = true;
+  shown = await post("/look", { ...settings(), x: target.x, z: target.z, seed: seed, shots: shots });
+  busy = false; window.shown = shown;
+  if (pending !== null) { const s = pending; pending = null; refresh(s); }
+}
+
+function dot(x, z, r, fill, stroke) {
+  ctx.beginPath(); ctx.arc(px(x), pz(z), r, 0, 2 * Math.PI);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 3; ctx.stroke(); }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, view.width, view.height);
+  if (heat) ctx.drawImage(heat.img, px(heat.x[0]), pz(heat.z[1]), px(heat.x[1]) - px(heat.x[0]), pz(heat.z[0]) - pz(heat.z[1]));
+  ctx.fillStyle = "#c9d4e2"; ctx.fillRect(PAD, pz(0) - 4, W, 8);
+  ctx.fillStyle = "#fbbf24"; wallX.forEach(x => ctx.fillRect(px(x) - 4, pz(0) - 14, 8, 28));
+  ctx.fillStyle = "#c9d4e2"; ctx.font = "24px sans-serif"; ctx.textAlign = "center";
+  for (let x = -2; x <= 0.81; x += 0.5) ctx.fillText(x.toFixed(1), px(x), pz(0) + 48);
+  ctx.fillText("along the wall, m. Orange marks are where the sensor's zones land on it.", PAD + W / 2, pz(0) + 96);
+  ctx.textAlign = "right";
+  for (let z = 0.5; z <= 2.01; z += 0.5) ctx.fillText(z.toFixed(1), PAD - 10, pz(z) + 8);
+  ctx.save(); ctx.translate(24, PAD + H / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("distance from the wall, m", 0, 0); ctx.restore();
+  for (let i = 0; i < 200; i++) { ctx.fillStyle = `rgb(${color(10 ** (i / 100))})`; ctx.fillRect(PAD + W - 420 + 2 * i, PAD - 40, 2, 16); }
+  ctx.fillStyle = "#c9d4e2"; ctx.font = "20px sans-serif"; ctx.textAlign = "center";
+  [1, 2, 5, 10, 20, 50, 100].forEach(v => ctx.fillText(v, PAD + W - 420 + 200 * Math.log10(v), PAD - 46));
+  ctx.textAlign = "right"; ctx.fillText("best possible error, cm", PAD + W - 440, PAD - 26);
+  if (shown) {
+    shown.estimates.forEach(e => dot(e[0], e[1], 6, "rgba(24,32,42,.75)", null));
+    const e = shown.ellipse;
+    ctx.beginPath(); ctx.ellipse(px(target.x), pz(target.z), Math.max(2, e.a * k), Math.max(2, e.b * k), -e.angle, 0, 2 * Math.PI);
+    ctx.strokeStyle = "#e11d48"; ctx.lineWidth = 4; ctx.stroke();
+    dot(target.x, target.z, 15, "#fff", "#18202a");
+    ["bx", "by", "bz"].forEach((id, i) => el(id).textContent = shown.bound_cm[i] > 99 ? ">99" : shown.bound_cm[i].toFixed(1));
+    zones(el("zones"), shown, setup.live, 0.35);
+  }
+  requestAnimationFrame(draw);
+}
+
+function zones(canvas, cur, live, below) {
+  const zx = canvas.getContext("2d"), cw = canvas.width / 4, ch = canvas.height / 4, top = Math.max(300, ...cur.mean.flat()) * 1.25, low = -top * below;
+  zx.clearRect(0, 0, canvas.width, canvas.height);
+  cur.hist.forEach((h, j) => {
+    const x0 = (j % 4) * cw + 6, y0 = Math.floor(j / 4) * ch + 6, w = cw - 12, hh = ch - 12, y = v => y0 + hh - (Math.min(top, Math.max(low, v)) - low) / (top - low) * hh;
+    zx.fillStyle = live[j] ? "#16202c" : "#0a0f15"; zx.fillRect(x0, y0, w, hh);
+    if (!live[j]) return;
+    zx.fillStyle = "#7c8a9c"; h.forEach((v, b) => zx.fillRect(x0 + b * w / h.length, Math.min(y(v), y(0)), w / h.length - 1, Math.abs(y(v) - y(0))));
+    zx.beginPath(); cur.mean[j].forEach((v, b) => b ? zx.lineTo(x0 + (b + 0.5) * w / h.length, y(v)) : zx.moveTo(x0 + 0.5 * w / h.length, y(v)));
+    zx.strokeStyle = "#38bdf8"; zx.lineWidth = 3; zx.stroke();
+  });
+}
+
+function place(ev) {
+  const r = view.getBoundingClientRect(), sx = view.width / r.width;
+  target.x = Math.min(X1 - 0.05, Math.max(X0 + 0.05, X0 + ((ev.clientX - r.left) * sx - PAD) / W * (X1 - X0)));
+  target.z = Math.min(1.95, Math.max(0.45, (PAD + H - (ev.clientY - r.top) * sx) / H * Z1));
+}
+
+view.addEventListener("pointerdown", ev => { drag = true; view.setPointerCapture(ev.pointerId); place(ev); refresh(0); });
+view.addEventListener("pointermove", ev => { if (drag) { place(ev); refresh(0); } });
+view.addEventListener("pointerup", () => { if (drag) { drag = false; refresh(30); } });
+["gain", "fwhm", "scale", "frames"].forEach(id => {
+  el(id).addEventListener("input", labels);
+  el(id).addEventListener("change", async () => { await loadMap(); refresh(30); });
+});
+el("again").onclick = () => { seed++; refresh(30); };
+
+(async () => {
+  setup = await (await fetch("/setup")).json();
+  el("fwhm").value = setup.fwhm; labels();
+  await loadMap(); refresh(30); draw();
+  await load("real"); window.sets = sets; requestAnimationFrame(paint);
+})();
+</script>
+</body>
+</html>
