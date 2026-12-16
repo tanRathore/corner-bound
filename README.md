@@ -199,7 +199,7 @@ Object 1 m from a square 0.75 m patch with equal zones, same fitted levels. The 
 - The 250 ps bins are not the bottleneck for a person. Bins eight times wider (2 ns) would cost 9% (6.77 cm to 7.35 cm). For a return 3 bins wide they would cost 48%.
 - A wider wall patch helps sideways, but only up to about 1.5 m wide (17.2 cm at 0.25 m, 6.8 cm at 0.75 m, 5.2 cm at 1.5 m, 5.4 cm at 2 m), and depth gets steadily worse (1.4 cm to 2.5 cm). This holds the counts at a given distance fixed.
 - More zones barely help. 8 x 8 zones on the same patch with the same total light improve the bound by 1% (6.77 cm to 6.71 cm).
-- Moving the sensor is worth less than I expected. 8 frames from a fixed pose give 2.39 cm. 8 frames swept across 0.75 m of wall give 1.93 cm along the sweep and 2.55 cm in height.
+- Moving the sensor helps along the direction it moves. 8 frames from a fixed pose give 2.39 cm. 8 frames swept across 0.75 m of wall give 1.93 cm along the sweep and 2.55 cm in height.
 
 ## Limitations
 
